@@ -50,8 +50,14 @@ export async function findContacts(
 		if (found.length || !phone) return found;
 	}
 	if (!phone) return [];
-	const data = await query(client, '/contacts', phone);
-	return phoneMatches(listOf(data, ['contacts', 'results']), phone);
+	// The search matches plain digits, not "+91 98123 ..." as typed: try all the digits, then the last 10.
+	const all = digits(phone);
+	for (const q of [...new Set([all, all.slice(-10)])].filter(Boolean)) {
+		const data = await query(client, '/contacts', q);
+		const found = phoneMatches(listOf(data, ['contacts', 'results']), phone);
+		if (found.length) return found;
+	}
+	return [];
 }
 
 export async function findCompanies(

@@ -39,6 +39,14 @@ describe('find contact', () => {
 		);
 		expect(out).toEqual([{ id: 9, phone: '+91 98123-45678' }]);
 		expect(seen).toHaveLength(2);
+		expect(seen[1].qs).toMatchObject({ query: '919812345678' });
+	});
+
+	it('tries the last 10 digits when all the digits find nobody', async () => {
+		const { client, seen } = clientFor([rows('contacts', []), rows('contacts', [{ id: 21, phone: '9812345678' }])]);
+		const out = await runOperation(client, 'contact', 'find', getter({ phone: '+91 98123 45678' }));
+		expect(out).toEqual([{ id: 21, phone: '9812345678' }]);
+		expect(seen.map((r) => r.qs.query)).toEqual(['919812345678', '9812345678']);
 	});
 
 	it('finds nobody without an email or phone', async () => {
