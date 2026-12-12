@@ -36,6 +36,8 @@ The Crossing Edge node has these, grouped by resource:
 | Conversation Message | Add a WhatsApp message from another app       |
 | Any Action           | Run any other Crossing Edge action            |
 
+A Find that finds nothing gives one item, `{ "found": false }`, so the rest of your workflow still runs. Use an IF node on `found` to branch.
+
 Create or Update never adds a duplicate. A deal is updated when you give its Deal ID or when exactly one deal has that name. If two deals share the name, the node asks for the Deal ID.
 
 ## Develop

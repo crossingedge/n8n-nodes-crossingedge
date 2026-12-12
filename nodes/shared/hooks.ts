@@ -92,8 +92,8 @@ export async function checkExists(
 		events?: string[];
 	};
 	if (found?.url === webhookUrl && sameSet(found.events ?? [], events)) return true;
-	// Made for another address (the test one) or other events: take it away and make a fresh one.
-	await remove(client, store);
+	// Made for another address (the test one) or other events. It may be the live one, so it is
+	// left alone: say it is not there, and create makes this run's own.
 	return false;
 }
 
@@ -117,13 +117,25 @@ export async function create(
 	store.secret = made.secret;
 }
 
-/** Switch it off. Already gone counts as done. */
-export async function remove(client: Client, store: Store): Promise<boolean> {
+/**
+ * Switch off the subscription this lifecycle made. When the address is given, one made for
+ * another address is left alone. Already gone counts as done.
+ */
+export async function remove(client: Client, store: Store, webhookUrl?: string): Promise<boolean> {
 	if (!store.subscriptionId) return true;
-	const response = await client.call(
-		'DELETE',
-		`/hooks/${encodeURIComponent(store.subscriptionId)}`,
-	);
+	const path = `/hooks/${encodeURIComponent(store.subscriptionId)}`;
+	if (webhookUrl) {
+		const found = await client.call('GET', path);
+		if (found.status === 404) {
+			delete store.subscriptionId;
+			delete store.secret;
+			return true;
+		}
+		if (found.status >= 400) throw client.errorFor(found);
+		const url = ((found.body as Record<string, unknown>)?.data ?? found.body) as { url?: string };
+		if (url?.url !== webhookUrl) return true;
+	}
+	const response = await client.call('DELETE', path);
 	if (response.status >= 400 && response.status !== 404) throw client.errorFor(response);
 	delete store.subscriptionId;
 	delete store.secret;

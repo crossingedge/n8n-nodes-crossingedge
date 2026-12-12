@@ -19,7 +19,7 @@ import { clientFor, toNodeError } from '../shared/transport';
 const subscription = (ctx: IHookFunctions) =>
 	subscriptionFor(
 		ctx.getNodeParameter('trigger') as string,
-		ctx.getNodeParameter('recordKind', '') as string,
+		(ctx.getNodeParameter('options', {}) as { recordKind?: string }).recordKind,
 	);
 
 const run = async <T>(ctx: IHookFunctions, work: () => Promise<T>): Promise<T> => {
@@ -56,6 +56,7 @@ export class CrossingEdgeTrigger implements INodeType {
 				displayName: 'Trigger On',
 				name: 'trigger',
 				type: 'options',
+				required: true,
 				default: 'newContact',
 				options: [
 					{
@@ -80,17 +81,26 @@ export class CrossingEdgeTrigger implements INodeType {
 				],
 			},
 			{
-				displayName: 'Kind of Record',
-				name: 'recordKind',
-				type: 'options',
-				default: '',
-				description: 'Leave empty to hear about every kind of record',
+				displayName: 'Options',
+				name: 'options',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
 				displayOptions: { show: { trigger: ['recordUpdated'] } },
 				options: [
-					{ name: 'Any', value: '' },
-					{ name: 'Companies', value: 'companies' },
-					{ name: 'Contacts', value: 'contacts' },
-					{ name: 'Deals', value: 'deals' },
+					{
+						displayName: 'Kind of Record',
+						name: 'recordKind',
+						type: 'options',
+						default: 'contacts',
+						description:
+							'Only hear about this kind of record. Leave it out to hear about every kind.',
+						options: [
+							{ name: 'Companies', value: 'companies' },
+							{ name: 'Contacts', value: 'contacts' },
+							{ name: 'Deals', value: 'deals' },
+						],
+					},
 				],
 			},
 		],
@@ -123,7 +133,9 @@ export class CrossingEdgeTrigger implements INodeType {
 			},
 			async delete(this: IHookFunctions): Promise<boolean> {
 				const store = this.getWorkflowStaticData('node') as Store;
-				return run(this, () => remove(clientFor(this), store));
+				return run(this, () =>
+					remove(clientFor(this), store, this.getNodeWebhookUrl('default') as string),
+				);
 			},
 		},
 	};

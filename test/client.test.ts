@@ -10,16 +10,31 @@ describe('client', () => {
 	});
 
 	it('sends an Idempotency-Key tied to the execution and item for writes', async () => {
-		const a = clientFor([{ body: { data: { id: 1 } } }], { executionId: '77', itemIndex: 0 });
+		const a = clientFor([{ body: { data: { id: 1 } } }], {
+			executionId: '77',
+			nodeId: 'node_a',
+			runIndex: 0,
+			itemIndex: 0,
+		});
 		await a.client.request('POST', '/contacts', { body: { firstName: 'Ada' } });
 		const key = a.seen[0].headers?.['Idempotency-Key'];
 		expect(key).toMatch(/^[0-9a-f]{64}$/);
 
-		const same = clientFor([{}], { executionId: '77', itemIndex: 0 });
-		await same.client.request('POST', '/contacts', {});
+		const same = clientFor([{}], {
+			executionId: '77',
+			nodeId: 'node_a',
+			runIndex: 0,
+			itemIndex: 0,
+		});
+		await same.client.request('POST', '/contacts', { body: { firstName: 'Ada' } });
 		expect(same.seen[0].headers?.['Idempotency-Key']).toBe(key);
 
-		const nextItem = clientFor([{}], { executionId: '77', itemIndex: 1 });
+		const nextItem = clientFor([{}], {
+			executionId: '77',
+			nodeId: 'node_a',
+			runIndex: 0,
+			itemIndex: 1,
+		});
 		await nextItem.client.request('POST', '/contacts', {});
 		expect(nextItem.seen[0].headers?.['Idempotency-Key']).not.toBe(key);
 	});
@@ -29,7 +44,12 @@ describe('client', () => {
 		await none.client.request('POST', '/contacts', {});
 		expect(none.seen[0].headers?.['Idempotency-Key']).toBeUndefined();
 
-		const read = clientFor([{}], { executionId: '77', itemIndex: 0 });
+		const read = clientFor([{}], {
+			executionId: '77',
+			nodeId: 'node_a',
+			runIndex: 0,
+			itemIndex: 0,
+		});
 		await read.client.request('GET', '/contacts');
 		await read.client.request('POST', '/hooks/subscribe', {});
 		expect(read.seen[0].headers?.['Idempotency-Key']).toBeUndefined();
@@ -100,6 +120,39 @@ describe('client', () => {
 		await expect(client.request('POST', '/deals', {})).rejects.toMatchObject({
 			status: 400,
 			message: 'Pick a stage',
+		});
+	});
+
+	describe('idempotency key identity', () => {
+		const keyOf = async (
+			extra: { executionId?: string; itemIndex?: number; nodeId?: string; runIndex?: number },
+			body: unknown = { firstName: 'Ada' },
+			path = '/contacts',
+		) => {
+			const c = clientFor([{}], extra);
+			await c.client.request('POST', path, { body });
+			return c.seen[0].headers?.['Idempotency-Key'];
+		};
+		const base = { executionId: '77', itemIndex: 0, nodeId: 'node_a', runIndex: 0 };
+
+		it('is the same for the same node, run, item and body (a retry)', async () => {
+			expect(await keyOf(base)).toBe(await keyOf({ ...base }));
+		});
+
+		it('differs between two Crossing Edge nodes in one workflow', async () => {
+			expect(await keyOf(base)).not.toBe(await keyOf({ ...base, nodeId: 'node_b' }));
+		});
+
+		it('differs between two runs of one node in one execution (Loop Over Items)', async () => {
+			expect(await keyOf(base)).not.toBe(await keyOf({ ...base, runIndex: 1 }));
+		});
+
+		it('differs when the body differs', async () => {
+			expect(await keyOf(base)).not.toBe(await keyOf(base, { firstName: 'Bo' }));
+		});
+
+		it('sends none without a node to tie it to', async () => {
+			expect(await keyOf({ executionId: '77', itemIndex: 0 })).toBeUndefined();
 		});
 	});
 });

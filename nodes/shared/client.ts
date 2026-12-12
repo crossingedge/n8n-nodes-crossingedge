@@ -37,6 +37,9 @@ export interface ClientOptions {
 	transport: Transport;
 	/** Set only when there is one run to tie a write to. Without it no Idempotency-Key is sent. */
 	executionId?: string;
+	/** The node and its run in this execution (a node inside Loop Over Items runs many times). */
+	nodeId?: string;
+	runIndex?: number;
 	itemIndex?: number;
 	sleep: (ms: number) => Promise<void>;
 }
@@ -61,15 +64,31 @@ export const unwrap = (body: unknown): unknown => {
 	return obj.data !== undefined ? obj.data : body;
 };
 
+export interface KeyParts {
+	executionId?: string;
+	nodeId?: string;
+	runIndex?: number;
+	itemIndex?: number;
+}
+
+/**
+ * One key per write: this execution, this node, this run of it, this item, and this exact
+ * request. A retry of the same write repeats the key; any other write gets its own.
+ */
 export const idempotencyKey = (
-	executionId: string | undefined,
-	itemIndex: number | undefined,
+	parts: KeyParts,
 	method: string,
 	path: string,
+	body: unknown,
 ): string | undefined => {
-	if (!executionId || itemIndex === undefined) return undefined;
+	const { executionId, nodeId, runIndex, itemIndex } = parts;
+	if (!executionId || !nodeId || runIndex === undefined || itemIndex === undefined)
+		return undefined;
+	const bodyHash = createHash('sha256')
+		.update(JSON.stringify(body ?? null))
+		.digest('hex');
 	return createHash('sha256')
-		.update([executionId, itemIndex, method, path].join('\n'))
+		.update([executionId, nodeId, runIndex, itemIndex, method, path, bodyHash].join('\n'))
 		.digest('hex');
 };
 
@@ -89,7 +108,7 @@ export class Client {
 			'Content-Type': 'application/json',
 		};
 		if ((method === 'POST' || method === 'PATCH') && !path.startsWith('/hooks')) {
-			const key = idempotencyKey(this.options.executionId, this.options.itemIndex, method, path);
+			const key = idempotencyKey(this.options, method, path, opts.body);
 			if (key) headers['Idempotency-Key'] = key;
 		}
 		const send = () =>

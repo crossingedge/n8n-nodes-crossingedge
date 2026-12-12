@@ -81,7 +81,7 @@ describe('webhook lifecycle', () => {
 		expect(store).toEqual({});
 	});
 
-	it('checkExists replaces a subscription made for another address', async () => {
+	it('checkExists returns false on another address and deletes nothing', async () => {
 		const { client, seen } = clientFor([
 			{
 				body: { id: 'wh_1', url: 'https://n8n.example.com/webhook-test/abc', events: ['deal.won'] },
@@ -90,7 +90,33 @@ describe('webhook lifecycle', () => {
 		]);
 		const store: Store = { subscriptionId: 'wh_1', secret: 's' };
 		expect(await checkExists(client, store, URL, ['deal.won'])).toBe(false);
-		expect(seen[1]).toMatchObject({ method: 'DELETE', path: '/hooks/wh_1' });
+		expect(seen).toHaveLength(1);
+		expect(seen.some((r) => r.method === 'DELETE')).toBe(false);
+	});
+
+	it('checkExists returns false on other events and deletes nothing', async () => {
+		const { client, seen } = clientFor([{ body: { id: 'wh_1', url: URL, events: ['deal.lost'] } }]);
+		expect(await checkExists(client, { subscriptionId: 'wh_1' }, URL, ['deal.won'])).toBe(false);
+		expect(seen.map((r) => r.method)).toEqual(['GET']);
+	});
+
+	it('delete leaves a subscription alone when it belongs to another address', async () => {
+		const { client, seen } = clientFor([
+			{ body: { id: 'wh_1', url: 'https://n8n.example.com/webhook/other', events: ['deal.won'] } },
+		]);
+		const store: Store = { subscriptionId: 'wh_1', secret: 's' };
+		expect(await remove(client, store, URL)).toBe(true);
+		expect(seen.map((r) => r.method)).toEqual(['GET']);
+	});
+
+	it('delete removes the one made for this address', async () => {
+		const { client, seen } = clientFor([
+			{ body: { id: 'wh_1', url: URL, events: ['deal.won'] } },
+			{ status: 204 },
+		]);
+		const store: Store = { subscriptionId: 'wh_1', secret: 's' };
+		expect(await remove(client, store, URL)).toBe(true);
+		expect(seen.map((r) => r.method)).toEqual(['GET', 'DELETE']);
 		expect(store).toEqual({});
 	});
 

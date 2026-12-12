@@ -6,7 +6,7 @@ import type {
 	INodeType,
 	INodeTypeDescription,
 } from 'n8n-workflow';
-import { NodeConnectionTypes } from 'n8n-workflow';
+import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 import { API_ROOT } from '../shared/client';
 import { runOperation } from '../shared/operations';
 import { clientFor, toNodeError } from '../shared/transport';
@@ -33,11 +33,20 @@ export class CrossingEdge implements INodeType {
 		loadOptions: {
 			/** Everything Crossing Edge can do, from its public API reference. */
 			async getActions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
-				const spec = (await this.helpers.httpRequest({
-					method: 'GET',
-					url: `${API_ROOT}/openapi.json`,
-					json: true,
-				})) as { paths?: Record<string, { post?: { summary?: string } }> };
+				let spec: { paths?: Record<string, { post?: { summary?: string } }> };
+				try {
+					spec = (await this.helpers.httpRequest({
+						method: 'GET',
+						url: `${API_ROOT}/openapi.json`,
+						json: true,
+					})) as typeof spec;
+				} catch (error) {
+					throw new NodeOperationError(
+						this.getNode(),
+						'Could not load the list of actions from Crossing Edge. Check your connection and try again.',
+						{ description: (error as Error).message },
+					);
+				}
 				return Object.entries(spec.paths ?? {})
 					.filter(([path]) => path.startsWith('/actions/'))
 					.map(([path, ops]) => {
@@ -56,15 +65,21 @@ export class CrossingEdge implements INodeType {
 			try {
 				const resource = this.getNodeParameter('resource', i) as string;
 				const operation = this.getNodeParameter('operation', i) as string;
-				const client = clientFor(this, { executionId: this.getExecutionId(), itemIndex: i });
+				const client = clientFor(this, {
+					executionId: this.getExecutionId(),
+					nodeId: this.getNode().id,
+					runIndex: this.getWorkflowDataProxy(i).$thisRunIndex,
+					itemIndex: i,
+				});
 				const result = await runOperation(client, resource, operation, (name) =>
-					this.getNodeParameter(name, i, undefined),
+					this.getNodeParameter(name, i, name === 'additionalFields' ? {} : ''),
 				);
+				// A find that finds nothing still gives one item, so the rest of the workflow runs.
+				const shown = Array.isArray(result) && result.length === 0 ? { found: false } : result;
 				out.push(
-					...this.helpers.constructExecutionMetaData(
-						this.helpers.returnJsonArray(result as never),
-						{ itemData: { item: i } },
-					),
+					...this.helpers.constructExecutionMetaData(this.helpers.returnJsonArray(shown as never), {
+						itemData: { item: i },
+					}),
 				);
 			} catch (error) {
 				if (this.continueOnFail()) {

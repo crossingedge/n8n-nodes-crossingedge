@@ -17,7 +17,7 @@ export const fake = (replies: Reply[]) => {
 
 export const clientFor = (
 	replies: Reply[],
-	extra: { executionId?: string; itemIndex?: number } = {},
+	extra: { executionId?: string; itemIndex?: number; nodeId?: string; runIndex?: number } = {},
 ) => {
 	const f = fake(replies);
 	const slept: number[] = [];

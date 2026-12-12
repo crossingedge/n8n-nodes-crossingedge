@@ -10,7 +10,12 @@ type Context = IAllExecuteFunctions;
 /** Sends each request with the saved key. Failures come back as answers, so the client can read them. */
 export const clientFor = (
 	ctx: Context,
-	options: { executionId?: string; itemIndex?: number } = {},
+	options: {
+		executionId?: string;
+		nodeId?: string;
+		runIndex?: number;
+		itemIndex?: number;
+	} = {},
 ): Client =>
 	new Client({
 		...options,
