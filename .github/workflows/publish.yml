@@ -1,0 +1,58 @@
+# Publishes the package to npm when a version tag is pushed (for example 0.1.0).
+# It uses npm trusted publishing (OIDC), so there is no NPM_TOKEN secret, and it
+# adds a provenance statement that n8n checks for verified community nodes.
+#
+# One-time setup on npmjs.com: package settings, Trusted Publisher, GitHub Actions,
+# owner "crossingedge", repository "n8n-nodes-crossingedge", workflow "publish.yml".
+
+name: Publish
+
+on:
+  push:
+    tags:
+      - '*.*.*'
+
+jobs:
+  publish:
+    name: Publish to npm
+    runs-on: ubuntu-latest
+
+    permissions:
+      # Lets the job get the OIDC token npm needs for trusted publishing and provenance.
+      id-token: write
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: 'npm'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs npm 11.5.1 or newer.
+      - name: Use a current npm
+        run: |
+          npm install -g npm@latest
+          npm --version
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); if (a<11||(a===11&&(b<5||(b===5&&c<1)))) { console.error('npm is older than 11.5.1'); process.exit(1); }" "$(npm --version)"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Publish with provenance
+        run: npm publish --provenance --access public
+        env:
+          # The n8n CLI blocks a plain npm publish unless it is told this is a release.
+          RELEASE_MODE: 'true'

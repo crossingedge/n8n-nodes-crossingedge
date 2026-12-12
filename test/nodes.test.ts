@@ -1,0 +1,305 @@
+import { createHmac } from 'crypto';
+import { describe, expect, it, vi } from 'vitest';
+import { CrossingEdge } from '../nodes/CrossingEdge/CrossingEdge.node';
+import { CrossingEdgeTrigger } from '../nodes/CrossingEdgeTrigger/CrossingEdgeTrigger.node';
+import { CrossingEdgeApi } from '../credentials/CrossingEdgeApi.credentials';
+
+type Call = {
+	method: string;
+	url: string;
+	qs?: unknown;
+	body?: unknown;
+	headers?: Record<string, string>;
+};
+
+/** A pretend n8n: the pieces of `this` the nodes use, with Crossing Edge answering from a list. */
+const pretend = (
+	answers: Array<{ statusCode?: number; body?: unknown; headers?: Record<string, string> }>,
+	params: Record<string, unknown>,
+) => {
+	const calls: Call[] = [];
+	let i = 0;
+	const http = vi.fn(async (_cred: string, req: Call) => {
+		calls.push(req);
+		const a = answers[Math.min(i++, answers.length - 1)];
+		return { statusCode: 200, headers: {}, body: {}, ...a };
+	});
+	const staticData: Record<string, unknown> = {};
+	const ctx = {
+		getNode: () => ({
+			name: 'Crossing Edge',
+			type: 'crossingEdge',
+			typeVersion: 1,
+			id: 'n1',
+			position: [0, 0],
+			parameters: {},
+		}),
+		getNodeParameter: (name: string, _i?: number, fallback?: unknown) =>
+			name in params ? params[name] : fallback,
+		getInputData: () => [{ json: {} }, { json: {} }],
+		getExecutionId: () => 'exec_9',
+		continueOnFail: () => false,
+		getNodeWebhookUrl: () => 'https://n8n.example.com/webhook/abc',
+		getWorkflowStaticData: () => staticData,
+		helpers: {
+			httpRequestWithAuthentication: {
+				call: (_t: unknown, cred: string, req: Call) => http(cred, req),
+			},
+			returnJsonArray: (d: unknown) => (Array.isArray(d) ? d : [d]).map((json) => ({ json })),
+			constructExecutionMetaData: (d: unknown[], meta: unknown) =>
+				d.map((x) => ({ ...(x as object), pairedItem: (meta as { itemData: unknown }).itemData })),
+		},
+	};
+	return { ctx, calls, staticData, http };
+};
+
+describe('credentials', () => {
+	it('signs in with a Bearer key and tests with GET /me', () => {
+		const c = new CrossingEdgeApi();
+		expect(c.name).toBe('crossingEdgeApi');
+		expect(c.properties[0]).toMatchObject({ name: 'apiKey', typeOptions: { password: true } });
+		expect(JSON.stringify(c.authenticate)).toContain('Bearer {{$credentials.apiKey}}');
+		expect(JSON.stringify(c.authenticate)).toContain('"X-CrossingEdge-Client":"n8n"');
+		expect(c.test?.request).toMatchObject({
+			baseURL: 'https://api.crossingedge.com/v1',
+			url: '/me',
+		});
+	});
+});
+
+describe('Crossing Edge action node', () => {
+	it('creates a contact for each item and keys each write to the run and item', async () => {
+		const { ctx, calls } = pretend(
+			[
+				{ body: { data: { contacts: [] } } },
+				{ statusCode: 201, body: { data: { id: 8 } } },
+				{ body: { data: { contacts: [] } } },
+				{ statusCode: 201, body: { data: { id: 9 } } },
+			],
+			{
+				resource: 'contact',
+				operation: 'createOrUpdate',
+				firstName: 'Ada',
+				additionalFields: { email: 'ada@acme.com' },
+			},
+		);
+		const out = await new CrossingEdge().execute.call(ctx as never);
+		expect(out[0].map((x) => x.json)).toEqual([
+			{ id: 8, created: true },
+			{ id: 9, created: true },
+		]);
+		const posts = calls.filter((c) => c.method === 'POST');
+		expect(posts[0].url).toBe('https://api.crossingedge.com/v1/contacts');
+		expect(posts[0].headers?.['X-CrossingEdge-Client']).toBe('n8n');
+		expect(posts[0].headers?.['Idempotency-Key']).toMatch(/^[0-9a-f]{64}$/);
+		expect(posts[0].headers?.['Idempotency-Key']).not.toBe(posts[1].headers?.['Idempotency-Key']);
+	});
+
+	it('adds a conversation message', async () => {
+		const { ctx, calls } = pretend(
+			[
+				{
+					statusCode: 201,
+					body: { data: { added: true, already: false, chat: { id: 'c1', name: 'Ada' } } },
+				},
+			],
+			{
+				resource: 'conversationMessage',
+				operation: 'add',
+				source: 'Chatapp',
+				businessNumber: '+919800000000',
+				phone: '+919812345678',
+				direction: 'in',
+				messageId: 'm_1',
+				additionalFields: { text: 'Hi' },
+			},
+		);
+		const out = await new CrossingEdge().execute.call(ctx as never);
+		expect(out[0][0].json).toEqual({
+			messageId: 'm_1',
+			added: true,
+			already: false,
+			chatId: 'c1',
+			chatName: 'Ada',
+		});
+		expect(calls[0].url).toBe('https://api.crossingedge.com/v1/conversations/messages');
+	});
+
+	it('gives one item per match on a find, and none when nothing matches', async () => {
+		const found = pretend([{ body: { data: { records: [{ id: 1, name: 'Acme rollout' }] } } }], {
+			resource: 'deal',
+			operation: 'find',
+			name: 'Acme rollout',
+		});
+		const out = await new CrossingEdge().execute.call(found.ctx as never);
+		expect(out[0].map((x) => x.json)).toEqual([
+			{ id: 1, name: 'Acme rollout' },
+			{ id: 1, name: 'Acme rollout' },
+		]);
+		const none = pretend([{ body: { data: { records: [] } } }], {
+			resource: 'deal',
+			operation: 'find',
+			name: 'Nope',
+		});
+		expect((await new CrossingEdge().execute.call(none.ctx as never))[0]).toEqual([]);
+	});
+
+	it('turns an API failure into a node error with the plain message', async () => {
+		const { ctx } = pretend(
+			[
+				{
+					statusCode: 400,
+					body: { error: { code: 'invalid_parameter', message: 'Pick a stage' } },
+				},
+			],
+			{
+				resource: 'task',
+				operation: 'create',
+				subject: 'x',
+				additionalFields: {},
+			},
+		);
+		await expect(new CrossingEdge().execute.call(ctx as never)).rejects.toMatchObject({
+			name: 'NodeApiError',
+			message: 'Pick a stage',
+		});
+	});
+
+	it('turns a mistake in the inputs into a node error', async () => {
+		const { ctx } = pretend([{}], {
+			resource: 'note',
+			operation: 'add',
+			body: 'x',
+			additionalFields: {},
+		});
+		await expect(new CrossingEdge().execute.call(ctx as never)).rejects.toMatchObject({
+			name: 'NodeOperationError',
+			message: expect.stringContaining('which contact, company or deal'),
+		});
+	});
+
+	it('lists every resource', () => {
+		const r = new CrossingEdge().description.properties.find((p) => p.name === 'resource') as {
+			options: Array<{ value: string }>;
+		};
+		expect(r.options.map((o) => o.value).sort()).toEqual([
+			'action',
+			'activity',
+			'company',
+			'contact',
+			'conversationMessage',
+			'deal',
+			'note',
+			'task',
+		]);
+	});
+});
+
+describe('Crossing Edge trigger node', () => {
+	const URL = 'https://n8n.example.com/webhook/abc';
+
+	it('subscribes on create and keeps the id and secret', async () => {
+		const { ctx, calls, staticData } = pretend(
+			[{ statusCode: 201, body: { id: 'wh_1', secret: 'whsec_x' } }],
+			{ trigger: 'newDeal' },
+		);
+		const ok = await new CrossingEdgeTrigger().webhookMethods.default.create.call(ctx as never);
+		expect(ok).toBe(true);
+		expect(calls[0]).toMatchObject({
+			method: 'POST',
+			url: 'https://api.crossingedge.com/v1/hooks/subscribe',
+			body: { url: URL, events: ['record.created'], objects: ['deals'] },
+		});
+		expect(staticData).toMatchObject({ subscriptionId: 'wh_1', secret: 'whsec_x' });
+	});
+
+	it('checkExists asks for the stored subscription and is false on 404', async () => {
+		const { ctx, calls, staticData } = pretend(
+			[{ statusCode: 404, body: { error: { code: 'not_found' } } }],
+			{ trigger: 'dealWon' },
+		);
+		staticData.subscriptionId = 'wh_1';
+		expect(
+			await new CrossingEdgeTrigger().webhookMethods.default.checkExists.call(ctx as never),
+		).toBe(false);
+		expect(calls[0]).toMatchObject({
+			method: 'GET',
+			url: 'https://api.crossingedge.com/v1/hooks/wh_1',
+		});
+	});
+
+	it('delete removes it, and 404 is fine', async () => {
+		const { ctx, calls, staticData } = pretend([{ statusCode: 404, body: {} }], {
+			trigger: 'dealWon',
+		});
+		staticData.subscriptionId = 'wh_1';
+		expect(await new CrossingEdgeTrigger().webhookMethods.default.delete.call(ctx as never)).toBe(
+			true,
+		);
+		expect(calls[0]).toMatchObject({
+			method: 'DELETE',
+			url: 'https://api.crossingedge.com/v1/hooks/wh_1',
+		});
+		expect(staticData.subscriptionId).toBeUndefined();
+	});
+
+	const arrive = (body: unknown, headers: Record<string, string>, secret = 'whsec_x') => {
+		const { ctx, staticData } = pretend([{}], { trigger: 'dealWon' });
+		staticData.secret = secret;
+		const sent: { status?: number; text?: string } = {};
+		const res = {
+			status: (s: number) => ((sent.status = s), res),
+			send: (t: string) => ((sent.text = t), res),
+			end: () => res,
+		};
+		const raw = JSON.stringify(body);
+		Object.assign(ctx, {
+			getRequestObject: () => ({ body, rawBody: Buffer.from(raw), headers }),
+			getResponseObject: () => res,
+			getHeaderData: () => headers,
+		});
+		return { ctx, sent, raw };
+	};
+	const signed = (raw: string, secret: string, ts: string) =>
+		'v1=' + createHmac('sha256', secret).update(`${ts}.${raw}`).digest('hex');
+
+	it('passes a correctly signed event on as the item', async () => {
+		const event = { id: 'evt_1', type: 'deal.won', record: { id: 101 } };
+		const ts = String(Math.floor(Date.now() / 1000));
+		const { ctx, raw } = arrive(event, {}, 'whsec_x');
+		const headers = {
+			'x-crossingedge-timestamp': ts,
+			'x-crossingedge-signature': signed(raw, 'whsec_x', ts),
+		};
+		const again = arrive(event, headers);
+		const out = await new CrossingEdgeTrigger().webhook.call(again.ctx as never);
+		expect(out.workflowData?.[0][0].json).toEqual(event);
+		void ctx;
+	});
+
+	it('refuses a bad signature and does not start the workflow', async () => {
+		const ts = String(Math.floor(Date.now() / 1000));
+		const bad = arrive(
+			{ id: 'evt_1' },
+			{ 'x-crossingedge-timestamp': ts, 'x-crossingedge-signature': 'v1=' + '0'.repeat(64) },
+		);
+		const out = await new CrossingEdgeTrigger().webhook.call(bad.ctx as never);
+		expect(out.workflowData).toBeUndefined();
+		expect(out.noWebhookResponse).toBe(true);
+		expect(bad.sent.status).toBe(401);
+	});
+
+	it('refuses an event with no signature', async () => {
+		const bad = arrive({ id: 'evt_1' }, {});
+		const out = await new CrossingEdgeTrigger().webhook.call(bad.ctx as never);
+		expect(out.workflowData).toBeUndefined();
+		expect(bad.sent.status).toBe(401);
+	});
+
+	it('offers all fifteen triggers', () => {
+		const t = new CrossingEdgeTrigger().description.properties.find(
+			(p) => p.name === 'trigger',
+		) as { options: unknown[] };
+		expect(t.options).toHaveLength(15);
+	});
+});
