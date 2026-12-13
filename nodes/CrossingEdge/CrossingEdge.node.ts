@@ -74,10 +74,10 @@ export class CrossingEdge implements INodeType {
 				const result = await runOperation(client, resource, operation, (name) =>
 					this.getNodeParameter(name, i, name === 'additionalFields' ? {} : ''),
 				);
-				// A find that finds nothing still gives one item, so the rest of the workflow runs.
-				const shown = Array.isArray(result) && result.length === 0 ? { found: false } : result;
+				// A find that finds nothing gives no items, as n8n's own nodes do: the branch stops there.
+				// "Always Output Data" in the node's settings keeps it going with one empty item.
 				out.push(
-					...this.helpers.constructExecutionMetaData(this.helpers.returnJsonArray(shown as never), {
+					...this.helpers.constructExecutionMetaData(this.helpers.returnJsonArray(result as never), {
 						itemData: { item: i },
 					}),
 				);

@@ -142,7 +142,7 @@ describe('Crossing Edge action node', () => {
 		expect(calls[0].url).toBe('https://api.crossingedge.com/v1/conversations/messages');
 	});
 
-	it('gives one item per match on a find, and one { found: false } per item when nothing matches', async () => {
+	it('gives one item per match on a find, and no items when nothing matches, as n8n nodes do', async () => {
 		const found = pretend([{ body: { data: { records: [{ id: 1, name: 'Acme rollout' }] } } }], {
 			resource: 'deal',
 			operation: 'find',
@@ -159,7 +159,7 @@ describe('Crossing Edge action node', () => {
 			name: 'Nope',
 		});
 		const nothing = await new CrossingEdge().execute.call(none.ctx as never);
-		expect(nothing[0].map((x) => x.json)).toEqual([{ found: false }, { found: false }]);
+		expect(nothing[0]).toEqual([]);
 	});
 
 	it('turns an API failure into a node error with the plain message', async () => {

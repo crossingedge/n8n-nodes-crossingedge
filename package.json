@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-crossingedge",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"description": "Crossing Edge for n8n: add and find contacts, companies and deals, log work, and start workflows when things happen in Crossing Edge.",
 	"license": "MIT",
 	"homepage": "https://github.com/crossingedge/n8n-nodes-crossingedge#readme",
