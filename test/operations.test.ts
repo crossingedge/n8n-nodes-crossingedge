@@ -335,6 +335,16 @@ describe('other actions', () => {
 			phone: '+919812345678',
 		};
 
+		it('a flow saved with no channel sends the WhatsApp body, whole', async () => {
+			const { seen } = await add({ ...whatsapp, handle: '@stale', email: 'stale@example.com' });
+			expect(seen[0].body).toEqual({
+				...whatsapp,
+				direction: 'in',
+				messageId: 'm_2',
+				text: hello,
+			});
+		});
+
 		it('WhatsApp chosen on purpose sends the same body, with no channel, handle or email', async () => {
 			const { seen } = await add({
 				...whatsapp,
