@@ -43,7 +43,10 @@ describe('find contact', () => {
 	});
 
 	it('tries the last 10 digits when all the digits find nobody', async () => {
-		const { client, seen } = clientFor([rows('contacts', []), rows('contacts', [{ id: 21, phone: '9812345678' }])]);
+		const { client, seen } = clientFor([
+			rows('contacts', []),
+			rows('contacts', [{ id: 21, phone: '9812345678' }]),
+		]);
 		const out = await runOperation(client, 'contact', 'find', getter({ phone: '+91 98123 45678' }));
 		expect(out).toEqual([{ id: 21, phone: '9812345678' }]);
 		expect(seen.map((r) => r.qs.query)).toEqual(['919812345678', '9812345678']);
@@ -312,6 +315,114 @@ describe('other actions', () => {
 				}),
 			),
 		).rejects.toThrow(/text or a link/);
+	});
+
+	describe('conversation message channels', () => {
+		const add = async (values: Record<string, unknown>) => {
+			const { client, seen } = clientFor([{ status: 201, body: { data: { added: true } } }]);
+			const out = await runOperation(
+				client,
+				'conversationMessage',
+				'add',
+				getter({ direction: 'in', messageId: 'm_2', additionalFields: { text: hello }, ...values }),
+			);
+			return { out, seen };
+		};
+		const hello = 'Hello';
+		const whatsapp = {
+			source: 'Chatapp',
+			businessNumber: '+919800000000',
+			phone: '+919812345678',
+		};
+
+		it('WhatsApp chosen on purpose sends the same body, with no channel, handle or email', async () => {
+			const { seen } = await add({
+				...whatsapp,
+				channel: 'whatsapp',
+				handle: '@stale',
+				email: 'stale@example.com',
+			});
+			expect(seen[0].body).toEqual({
+				...whatsapp,
+				direction: 'in',
+				messageId: 'm_2',
+				text: hello,
+			});
+		});
+
+		it('Instagram with only a handle', async () => {
+			const { seen } = await add({ channel: 'instagram', handle: '@priya.nair' });
+			expect(seen[0].body).toEqual({
+				channel: 'instagram',
+				handle: '@priya.nair',
+				direction: 'in',
+				messageId: 'm_2',
+				text: hello,
+			});
+		});
+
+		it('iMessage with only a phone', async () => {
+			const { seen } = await add({ channel: 'imessage', phone: '+919812345678' });
+			expect(seen[0].body).toMatchObject({ channel: 'imessage', phone: '+919812345678' });
+		});
+
+		it('Direct messages with an email and a source', async () => {
+			const { seen } = await add({
+				channel: 'direct',
+				email: 'ada@example.com',
+				source: 'LinkedIn',
+			});
+			expect(seen[0].body).toMatchObject({
+				channel: 'direct',
+				email: 'ada@example.com',
+				source: 'LinkedIn',
+			});
+		});
+
+		it('a new source never sends a stale business number', async () => {
+			const { seen } = await add({
+				channel: 'instagram',
+				handle: '@priya.nair',
+				businessNumber: '+919800000000',
+			});
+			expect(seen[0].body).not.toHaveProperty('businessNumber');
+		});
+
+		it('a new source with nobody named is refused and nothing is sent', async () => {
+			const { client, seen } = clientFor([{}]);
+			await expect(
+				runOperation(
+					client,
+					'conversationMessage',
+					'add',
+					getter({
+						channel: 'direct',
+						direction: 'in',
+						messageId: 'm',
+						additionalFields: { text: hello },
+					}),
+				),
+			).rejects.toThrow('Say who the customer is: a handle, a phone or an email.');
+			expect(seen).toHaveLength(0);
+		});
+
+		it('a new source still needs text or a media link', async () => {
+			const { client } = clientFor([{}]);
+			await expect(
+				runOperation(
+					client,
+					'conversationMessage',
+					'add',
+					getter({
+						channel: 'instagram',
+						handle: '@a',
+						direction: 'in',
+						messageId: 'm',
+						additionalFields: {},
+					}),
+				),
+			).rejects.toThrow(/text or a link/);
+		});
 	});
 
 	it('runs any action with JSON details', async () => {

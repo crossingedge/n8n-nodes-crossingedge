@@ -33,7 +33,7 @@ The Crossing Edge node has these, grouped by resource:
 | Task                 | Create                                        |
 | Note                 | Add                                           |
 | Activity             | Log a call, meeting, email or message         |
-| Conversation Message | Add a WhatsApp message from another app       |
+| Conversation Message | Add a message from another app (WhatsApp, Instagram, iMessage, Direct Messages) |
 | Any Action           | Run any other Crossing Edge action            |
 
 A Find that finds nothing gives no items, like n8n's own nodes, so that branch stops. To keep going, turn on **Always Output Data** in the node's settings.

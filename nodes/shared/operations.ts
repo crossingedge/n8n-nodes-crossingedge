@@ -132,14 +132,30 @@ async function activityLog(client: Client, get: Get): Promise<unknown> {
 
 async function conversationMessageAdd(client: Client, get: Get): Promise<Obj> {
 	const input = extras(get);
-	const body = clean({
-		source: get('source'),
-		businessNumber: get('businessNumber'),
-		phone: get('phone'),
-		direction: get('direction'),
-		messageId: get('messageId'),
-		...input,
-	});
+	const channel = get('channel');
+	const whatsapp = !channel || channel === 'whatsapp';
+	const body = whatsapp
+		? clean({
+				source: get('source'),
+				businessNumber: get('businessNumber'),
+				phone: get('phone'),
+				direction: get('direction'),
+				messageId: get('messageId'),
+				...input,
+			})
+		: clean({
+				channel,
+				source: get('source'),
+				handle: get('handle'),
+				phone: get('phone'),
+				email: get('email'),
+				direction: get('direction'),
+				messageId: get('messageId'),
+				...input,
+			});
+	if (!whatsapp && !body.handle && !body.phone && !body.email) {
+		throw new InputError('Say who the customer is: a handle, a phone or an email.');
+	}
 	if (!body.text && !body.mediaUrl) {
 		throw new InputError('Give the message text or a link to the photo, file or voice note.');
 	}

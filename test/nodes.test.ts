@@ -196,6 +196,38 @@ describe('Crossing Edge action node', () => {
 		});
 	});
 
+	it('the conversation message fields change with the channel', () => {
+		const props = new CrossingEdge().description.properties.filter(
+			(p) =>
+				(p.displayOptions?.show?.resource as string[] | undefined)?.[0] === 'conversationMessage' &&
+				p.name !== 'operation',
+		);
+		const shownFor = (name: string) =>
+			props
+				.filter((p) => p.name === name)
+				.map((p) => ({ channels: p.displayOptions?.show?.channel, required: !!p.required }));
+		expect(props[0]).toMatchObject({ name: 'channel', type: 'options', default: 'whatsapp' });
+		expect((props[0] as { options: Array<{ name: string; value: string }> }).options).toEqual([
+			{ name: 'WhatsApp', value: 'whatsapp' },
+			{ name: 'Instagram', value: 'instagram' },
+			{ name: 'iMessage', value: 'imessage' },
+			{ name: 'Direct Messages', value: 'direct' },
+		]);
+		const others = ['instagram', 'imessage', 'direct'];
+		expect(shownFor('businessNumber')).toEqual([{ channels: ['whatsapp'], required: true }]);
+		expect(shownFor('handle')).toEqual([{ channels: others, required: false }]);
+		expect(shownFor('email')).toEqual([{ channels: others, required: false }]);
+		expect(shownFor('phone')).toEqual([
+			{ channels: ['whatsapp'], required: true },
+			{ channels: others, required: false },
+		]);
+		expect(shownFor('source')).toEqual([
+			{ channels: ['whatsapp'], required: true },
+			{ channels: others, required: false },
+		]);
+		expect(shownFor('direction')).toEqual([{ channels: undefined, required: true }]);
+	});
+
 	it('lists every resource', () => {
 		const r = new CrossingEdge().description.properties.find((p) => p.name === 'resource') as {
 			options: Array<{ value: string }>;

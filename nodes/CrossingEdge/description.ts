@@ -1,8 +1,15 @@
 import type { INodeProperties } from 'n8n-workflow';
 
-const show = (resource: string, operation?: string) => ({
-	show: { resource: [resource], ...(operation ? { operation: [operation] } : {}) },
+const show = (resource: string, operation?: string, channel?: string[]) => ({
+	show: {
+		resource: [resource],
+		...(operation ? { operation: [operation] } : {}),
+		...(channel ? { channel } : {}),
+	},
 });
+
+const WHATSAPP = ['whatsapp'];
+const NEW_SOURCES = ['instagram', 'imessage', 'direct'];
 
 const more = (
 	resource: string,
@@ -354,15 +361,32 @@ export const properties: INodeProperties[] = [
 				value: 'add',
 				action: 'Add a conversation message',
 				description:
-					'Put one WhatsApp message from another app into the WhatsApp chats in Crossing Edge. The same message ID is never added twice.',
+					'Put one message from another app into the chats in Crossing Edge: WhatsApp, Instagram, iMessage or Direct Messages. The same message ID is never added twice.',
 			},
 		],
 		default: 'add',
 	},
 	{
+		displayName: 'Channel',
+		name: 'channel',
+		type: 'options',
+		default: 'whatsapp',
+		options: [
+			{ name: 'WhatsApp', value: 'whatsapp' },
+			{ name: 'Instagram', value: 'instagram' },
+			{ name: 'iMessage', value: 'imessage' },
+			{ name: 'Direct Messages', value: 'direct' },
+		],
+		displayOptions: show('conversationMessage', 'add'),
+	},
+	{
 		...text('App It Comes From', 'source', 'The name of the app, like your chat tool'),
 		required: true,
-		displayOptions: show('conversationMessage', 'add'),
+		displayOptions: show('conversationMessage', 'add', WHATSAPP),
+	},
+	{
+		...text('App It Comes From', 'source', 'The app that carried it, like ManyChat or LinkedIn.'),
+		displayOptions: show('conversationMessage', 'add', NEW_SOURCES),
 	},
 	{
 		...text(
@@ -371,12 +395,24 @@ export const properties: INodeProperties[] = [
 			'Your own WhatsApp number in that app, with country code',
 		),
 		required: true,
-		displayOptions: show('conversationMessage', 'add'),
+		displayOptions: show('conversationMessage', 'add', WHATSAPP),
+	},
+	{
+		...text('Customer Handle', 'handle', 'Their handle on that app, like @priya.nair.'),
+		displayOptions: show('conversationMessage', 'add', NEW_SOURCES),
 	},
 	{
 		...text('Customer Phone', 'phone', 'With country code. Any spelling works.'),
 		required: true,
-		displayOptions: show('conversationMessage', 'add'),
+		displayOptions: show('conversationMessage', 'add', WHATSAPP),
+	},
+	{
+		...text('Customer Phone', 'phone', 'With country code. Any spelling works.'),
+		displayOptions: show('conversationMessage', 'add', NEW_SOURCES),
+	},
+	{
+		...text('Customer Email', 'email'),
+		displayOptions: show('conversationMessage', 'add', NEW_SOURCES),
 	},
 	{
 		displayName: 'Who Wrote It',
